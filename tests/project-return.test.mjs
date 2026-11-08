@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arriveWorks, retainProjectVideo } from "../app/(site)/works/project-transition.js";
+import { arriveWorks, snapshotProjectVideo } from "../app/(site)/works/project-transition.js";
 
 function setup(t, { cropped = false, aspectRatio = 1.6, thumbnailReady = true, growing = false, lateMs = 0 } = {}) {
   const animations = [];
@@ -107,7 +107,8 @@ test("returning to a tall thumbnail preserves the full image aspect ratio withou
   assert.deepEqual(poster.keyframes, [{ opacity: 0 }, { opacity: 1 }]);
   for (const animation of animations.slice(0, 5)) {
     assert.deepEqual(animation.timing, movement.timing);
-    assert.equal(animation.startTime, movement.startTime);
+    assert.equal(animation.currentTime, movement.currentTime);
+    assert.equal(animation.startTime, undefined);
     for (const keyframe of animation.keyframes) {
       assert.ok(Object.keys(keyframe).every((name) => ["transform", "opacity"].includes(name)));
     }
@@ -219,63 +220,51 @@ for (const growing of [false, true]) {
 test("a delayed route still starts the thumbnail crossfade transparently instead of jumping into a darker frame", (t) => {
   const { animations } = setup(t, { lateMs: 900 });
   const [movement, , , , poster] = animations;
-  assert.equal(movement.startTime, 200);
-  assert.equal(poster.startTime, movement.startTime);
-  assert.equal(document.timeline.currentTime - poster.startTime, poster.timing.delay);
+  assert.equal(movement.currentTime, movement.timing.delay);
+  assert.equal(poster.currentTime, movement.currentTime);
   assert.equal(poster.keyframes[0].opacity, 0);
 });
 
-for (const connected of [false, true]) {
-  test(`retaining a video preserves its frame and restores it ${connected ? "when navigation is interrupted" : "after its page unmounts"}`, (t) => {
-    const parent = { isConnected: connected, insertBefore: t.mock.fn() };
-    const sibling = { parentNode: parent };
-    const attributes = new Map([["style", "opacity: 1"]]);
-    const video = {
-      parentElement: parent,
-      nextSibling: sibling,
-      controls: true,
-      paused: false,
-      currentTime: 12.5,
-      src: "blob:video-source",
-      getAttribute: (name) => attributes.get(name) ?? null,
-      setAttribute: (name, value) => attributes.set(name, value),
-      removeAttribute: (name) => attributes.delete(name),
-      pause: t.mock.fn(),
-      play: t.mock.fn(() => Promise.resolve()),
-      load: t.mock.fn(),
-    };
-    const restore = retainProjectVideo(video);
-    assert.equal(video.pause.mock.callCount(), 1);
-    assert.equal(video.controls, false);
-    assert.equal(video.currentTime, 12.5);
-    assert.equal(video.src, "blob:video-source");
-    attributes.set("style", "transform: scale(.5)");
-    restore();
-    restore();
-    assert.equal(parent.insertBefore.mock.callCount(), 1);
-    assert.deepEqual(parent.insertBefore.mock.calls[0].arguments, [video, sibling]);
-    assert.equal(attributes.get("style"), "opacity: 1");
-    assert.equal(video.controls, true);
-    assert.equal(video.play.mock.callCount(), Number(connected));
-    assert.equal(video.load.mock.callCount(), Number(!connected));
+function setupVideoSnapshot(t, { readyState = 4, videoWidth = 1920, videoHeight = 1080, ready = "true", contextAvailable = true, drawError = false } = {}) {
+  const drawImage = t.mock.fn(() => { if (drawError) throw new Error("No video frame"); });
+  const canvas = { getContext: () => contextAvailable ? { drawImage } : null };
+  const poster = {};
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: (tag) => tag === "canvas" ? canvas : poster },
   });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else delete globalThis.document;
+  });
+  const video = {
+    readyState, videoWidth, videoHeight, dataset: { ready },
+    poster: "/images/genesis.jpg", currentTime: 12.5,
+    parentElement: {}, controls: true,
+  };
+  return { video, canvas, poster, drawImage };
 }
 
-test("an already paused video stays paused and does not regain inline transition styles", (t) => {
-  const parent = { isConnected: true, insertBefore: t.mock.fn() };
-  const sibling = { parentNode: null };
-  const video = {
-    parentElement: parent,
-    nextSibling: sibling,
-    controls: false,
-    paused: true,
-    getAttribute: () => null,
-    pause: t.mock.fn(),
-    play: t.mock.fn(),
-    removeAttribute: t.mock.fn(),
-  };
-  retainProjectVideo(video)();
-  assert.equal(video.play.mock.callCount(), 0);
-  assert.deepEqual(parent.insertBefore.mock.calls[0].arguments, [video, null]);
-  assert.deepEqual(video.removeAttribute.mock.calls[0].arguments, ["style"]);
+test("video return captures the displayed frame at its native resolution without moving or resetting the video", (t) => {
+  const { video, canvas, drawImage } = setupVideoSnapshot(t);
+  const parent = video.parentElement;
+  assert.equal(snapshotProjectVideo(video), canvas);
+  assert.equal(canvas.width, 1920);
+  assert.equal(canvas.height, 1080);
+  assert.deepEqual(drawImage.mock.calls[0].arguments, [video, 0, 0, 1920, 1080]);
+  assert.equal(video.parentElement, parent);
+  assert.equal(video.currentTime, 12.5);
+  assert.equal(video.controls, true);
 });
+
+for (const options of [
+  { readyState: 1 }, { videoWidth: 0 }, { videoHeight: 0 },
+  { ready: "false" }, { contextAvailable: false }, { drawError: true },
+]) {
+  test(`video return falls back to its poster when a frame is unavailable: ${JSON.stringify(options)}`, (t) => {
+    const { video, poster } = setupVideoSnapshot(t, options);
+    assert.equal(snapshotProjectVideo(video), poster);
+    assert.equal(poster.src, video.poster);
+  });
+}

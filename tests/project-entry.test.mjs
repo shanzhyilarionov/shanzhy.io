@@ -3,8 +3,9 @@ import test from "node:test";
 import { hasSharedHeader } from "../components/chrome-transition.js";
 import { getProjectReturn, getProjectTransition, startProjectReturn, startWorksProjectTransition } from "../app/(site)/works/project-transition.js";
 import { projects } from "../app/(site)/works/projects.js";
+import { createProjectVideoLayer } from "../app/(site)/works/project-video-layer.js";
 
-function setup(t, slug = "genesis", { narrow = false } = {}) {
+function setup(t, slug = "genesis", { narrow = false, timelineTime = 500 } = {}) {
   const animations = [];
   class Element {
     constructor(tag = "div") {
@@ -82,9 +83,11 @@ function setup(t, slug = "genesis", { narrow = false } = {}) {
   const globals = {
     window: { matchMedia: () => ({ matches: narrow }), setTimeout: t.mock.fn(), clearTimeout: t.mock.fn() },
     HTMLImageElement: Image,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
     document: {
       body,
-      timeline: { currentTime: 500 },
+      timeline: { currentTime: timelineTime },
       createElement: (tag) => new Element(tag),
       querySelector: (selector) => selector === "[data-site-chrome]" ? chrome :
         selector === `[data-project-thumbnail="${slug}"]` ? frame : null,
@@ -164,6 +167,61 @@ for (const narrow of [false, true]) {
   });
 }
 
+for (const cropped of [false, true]) {
+  test(`a decoded detail image shares the thumbnail's ${cropped ? "cropped" : "full"} animation layer and fades in without replacing its source`, (t) => {
+    const { frame, animations } = setup(t);
+    frame.dataset.projectCrop = String(cropped);
+    const thumbnail = frame.querySelector("img");
+    thumbnail.setAttribute("sizes", "22rem");
+    const prepared = thumbnail.cloneNode();
+    prepared.currentSrc = "/detail.png";
+    startWorksProjectTransition("/works", "/works/genesis");
+    const transition = getProjectTransition();
+
+    transition.upgradeImage(prepared);
+
+    assert.equal(thumbnail.parentElement, transition.image);
+    assert.equal(prepared.parentElement, transition.image);
+    assert.equal(thumbnail.currentSrc, "/preview.png");
+    assert.equal(thumbnail.getAttribute("sizes"), "22rem");
+    assert.equal(prepared.currentSrc, "/detail.png");
+    assert.equal(prepared.style.width, "100%");
+    assert.equal(prepared.style.height, "100%");
+    assert.equal(prepared.style.objectFit, cropped ? "fill" : "cover");
+    assert.equal(thumbnail.style.filter, "none");
+    const fade = animations.at(-1);
+    assert.equal(fade.target, prepared);
+    assert.deepEqual(fade.keyframes, [{ opacity: 0 }, { opacity: 1 }]);
+    transition.upgradeImage(prepared);
+    assert.equal(animations.at(-1), fade);
+
+    transition.dispose();
+
+    assert.equal(prepared.parentElement, null);
+    assert.equal(thumbnail.parentElement, frame);
+    assert.equal(fade.cancel.mock.callCount(), 1);
+  });
+}
+
+test("a late decoded image cannot attach to a disposed transition or disturb the next project entry", (t) => {
+  const { frame, animations } = setup(t);
+  const prepared = frame.querySelector("img").cloneNode();
+  startWorksProjectTransition("/works", "/works/genesis");
+  const previous = getProjectTransition();
+  previous.dispose();
+  startWorksProjectTransition("/works", "/works/genesis");
+  const current = getProjectTransition();
+  const count = animations.length;
+
+  previous.upgradeImage(prepared);
+  current.upgradeImage(null);
+
+  assert.equal(prepared.parentElement, undefined);
+  assert.equal(animations.length, count);
+  assert.equal(getProjectTransition(), current);
+  assert.equal(current.preview.querySelectorAll("img").length, 1);
+});
+
 test("the departing header survives route unmount and fades on the same clock as the Works content", (t) => {
   const { animations, body, page, chrome } = setup(t);
   startWorksProjectTransition("/works", "/works/genesis");
@@ -172,7 +230,10 @@ test("the departing header survives route unmount and fades on the same clock as
   assert.equal(chromeFade.target.children.length, 2);
   assert.deepEqual(chromeFade.keyframes, contentFade.keyframes);
   assert.deepEqual(chromeFade.timing, contentFade.timing);
-  assert.equal(chromeFade.startTime, contentFade.startTime);
+  assert.equal(chromeFade.currentTime, contentFade.currentTime);
+  assert.ok(contentFade.currentTime >= 0 && contentFade.currentTime < contentFade.timing.duration);
+  assert.equal(contentFade.startTime, undefined);
+  assert.equal(chromeFade.startTime, undefined);
   page.remove();
   chrome.remove();
   assert.ok(body.children.includes(chromeFade.target));
@@ -190,6 +251,75 @@ test("interrupting project entry removes both snapshots and restores the source 
   assert.equal(chrome.style.visibility, "");
   assert.ok(animations.every((animation) => animation.cancel.mock.callCount() === 1));
   assert.equal(getProjectTransition(), null);
+});
+
+for (const timelineTime of [null, -10000]) {
+  test(`entry fades retain their duration when the browser timeline is stale or inactive: ${timelineTime}`, (t) => {
+    const { animations } = setup(t, "genesis", { timelineTime });
+    startWorksProjectTransition("/works", "/works/genesis");
+    for (const fade of animations) {
+      assert.ok(fade.currentTime >= 0 && fade.currentTime < fade.timing.duration);
+      assert.equal(fade.startTime, undefined);
+    }
+  });
+}
+
+for (const connected of [false, true]) {
+  test(`a video return leaves the player in place and ${connected ? "resumes interrupted playback" : "stays paused after unmount"}`, (t) => {
+    const { page, frame } = setup(t);
+    frame.dataset.projectMedia = "";
+    const video = frame.querySelector("img").cloneNode();
+    video.tag = "video";
+    video.isConnected = true;
+    video.paused = false;
+    video.poster = "/images/genesis.jpg";
+    video.pause = t.mock.fn();
+    video.play = t.mock.fn(() => Promise.resolve());
+    frame.replaceChildren(video);
+
+    const transition = startProjectReturn(page, frame, "genesis");
+
+    assert.equal(video.parentElement, frame);
+    assert.equal(video.pause.mock.callCount(), 1);
+    assert.notEqual(transition.preview.querySelector("img"), video);
+    assert.equal(transition.preview.querySelector("img").src, video.poster);
+    video.isConnected = connected;
+    transition.dispose();
+    transition.dispose();
+    assert.equal(video.play.mock.callCount(), Number(connected));
+    assert.equal(video.parentElement, frame);
+  });
+}
+
+test("a retained native player is the return bitmap and stays in its original clipping frame until completion", (t) => {
+  const { page, frame } = setup(t);
+  frame.dataset.projectMedia = "";
+  frame.isConnected = true;
+  frame.getBoundingClientRect = () => ({ top: 20, left: 30, width: 160, height: 90, right: 190, bottom: 110 });
+  const video = frame.querySelector("img").cloneNode();
+  video.tag = "video";
+  video.readyState = 4;
+  video.videoWidth = 1600;
+  video.videoHeight = 1000;
+  video.dataset.ready = "true";
+  video.paused = false;
+  video.pause = t.mock.fn();
+  frame.replaceChildren(video);
+  const layer = createProjectVideoLayer(video, frame, frame, frame);
+  const parent = video.parentElement;
+
+  const transition = startProjectReturn(page, frame, "genesis");
+
+  assert.equal(transition.bitmap, video);
+  assert.equal(transition.preview, layer.preview);
+  assert.equal(transition.clippingFrame, parent);
+  assert.equal(video.parentElement, parent);
+  layer.dispose();
+  assert.equal(video.pause.mock.callCount(), 0);
+  frame.isConnected = false;
+  transition.dispose();
+  assert.equal(video.pause.mock.callCount(), 1);
+  assert.equal(video.parentElement, null);
 });
 
 test("other source pages and unknown destinations do not start a Works thumbnail transition", (t) => {

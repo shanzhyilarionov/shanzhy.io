@@ -44,7 +44,7 @@ function prepareImage(props, priority) {
   if (props.sizes) image.sizes = props.sizes;
   if (props.srcSet) image.srcset = props.srcSet;
   image.src = props.src;
-  const ready = image.decode().catch((error) => {
+  const ready = image.decode().then(() => image).catch((error) => {
     warmedImages.delete(key);
     throw error;
   });
@@ -54,6 +54,12 @@ function prepareImage(props, priority) {
 
 export function preloadRouteImages(pathname) {
   return Promise.allSettled(routeImages(pathname).map((props) => prepareImage(props, "high")));
+}
+
+export function preloadProjectImage(href) {
+  const pathname = href.split(/[?#]/)[0];
+  if (!findProjectByPath(pathname)) return Promise.resolve(null);
+  return prepareImage(routeImages(pathname)[0], "high");
 }
 
 export function preloadGenesisVideo() {

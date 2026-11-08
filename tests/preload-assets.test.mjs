@@ -149,6 +149,43 @@ test("responsive detail media is prepared independently of its thumbnail", async
   assert.equal(assets.images.at(-1).fetchPriority, "high");
 });
 
+test("project transitions reuse the warmed image only after decoding completes", async (t) => {
+  let finish;
+  const assets = await setup(t, { decode: () => new Promise((resolve) => { finish = resolve; }) });
+  const warmed = assets.warmRouteAssets("/works/shanzhy-io");
+  let ready = false;
+  const pending = assets.preloadProjectImage("/works/shanzhy-io?from=works#preview").then((image) => {
+    ready = true;
+    return image;
+  });
+  await Promise.resolve();
+  assert.equal(ready, false);
+  assert.equal(assets.images.length, 1);
+  assert.equal(assets.images[0].sizes, "100vw");
+  assert.equal(assets.images[0].fetchPriority, "high");
+  finish();
+  assert.equal(await pending, assets.images[0]);
+  await warmed;
+  assert.equal(await assets.preloadProjectImage("/works/shanzhy-io"), assets.images[0]);
+  assert.equal(assets.images.length, 1);
+});
+
+test("project transitions expose decoding failures so navigation can keep its original preview", async (t) => {
+  const assets = await setup(t, { decode: () => Promise.reject(new Error("offline")) });
+  await assert.rejects(assets.preloadProjectImage("/works/genesis"), /offline/);
+  await assert.rejects(assets.preloadProjectImage("/works/genesis"), /offline/);
+  assert.equal(assets.images.length, 2);
+  assert.equal(assets.videos.length, 0);
+});
+
+test("non-project destinations do not request a transition image", async (t) => {
+  const assets = await setup(t);
+  for (const href of ["/", "/works", "/about", "/works/missing"]) {
+    assert.equal(await assets.preloadProjectImage(href), null);
+  }
+  assert.equal(assets.images.length, 0);
+});
+
 test("failed images release their cache entry and can be retried", async (t) => {
   let attempts = 0;
   const assets = await setup(t, { decode: () => ++attempts === 1 ? Promise.reject(new Error("offline")) : Promise.resolve() });

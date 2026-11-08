@@ -42,6 +42,7 @@ function setup(t, { mediaReady = false, filter = "grayscale(1)", cropped = false
   const transition = {
     startedAt: performance.now(),
     bounds,
+    image,
     preview: { animate, querySelector: () => image },
     mediaReady,
     cropped,

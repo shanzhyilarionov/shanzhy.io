@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { preloadGenesisVideo, preloadRouteImages, waitForVideoBuffer } from "../../../../components/preload-assets";
 import { useEntryLoading } from "../../../../components/entry-loading";
 import { useProjectArrival } from "./project-detail";
+import { createProjectVideoLayer } from "../project-video-layer";
 import { motion } from "../../../../styles/animations.mjs";
 import styles from "./project.module.css";
 
@@ -12,6 +13,7 @@ export default function GenesisVideo({ project }) {
   const { pending: entryPending } = useEntryLoading();
   const videoHostRef = useRef(null);
   const videoRef = useRef(null);
+  const videoLayerRef = useRef(null);
   const [bufferSettled, setBufferSettled] = useState(false);
   const [posterReady, setPosterReady] = useState(false);
   const [playback, setPlayback] = useState("loading");
@@ -40,7 +42,9 @@ export default function GenesisVideo({ project }) {
     video.height = project.height;
     video.controls = false;
     video.dataset.ready = "false";
-    host.append(video);
+    const frame = host.closest("[data-project-media]");
+    const layer = createProjectVideoLayer(video, host, host.parentElement, frame);
+    videoLayerRef.current = layer;
     let disposed = false;
     let presented = false;
     let frameCallback;
@@ -94,10 +98,9 @@ export default function GenesisVideo({ project }) {
       disposed = true;
       controller.abort();
       cancelFrame();
-      video.pause();
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("error", showPoster);
-      if (video.parentNode === host) video.remove();
+      layer.dispose();
       videoRef.current = null;
     };
   }, [project.height, project.width]);
@@ -114,7 +117,7 @@ export default function GenesisVideo({ project }) {
     return () => {
       disposed = true;
       window.clearTimeout(timer);
-      video.pause();
+      if (!videoLayerRef.current?.retained) video.pause();
     };
   }, [arrival, bufferSettled, entryPending]);
 

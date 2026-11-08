@@ -10,8 +10,8 @@ import { HoverBoundary } from "./hover-boundary";
 import { PageExitProvider, SceneAnimationPauseProvider } from "./shell-context";
 import { useHistoryExit } from "./use-history-exit";
 import { useEntryLoading } from "./entry-loading";
-import { warmRouteAssets } from "./preload-assets";
-import { startProjectReturn, startWorksProjectTransition } from "../app/(site)/works/project-transition";
+import { preloadProjectImage, warmRouteAssets } from "./preload-assets";
+import { getProjectTransition, startProjectReturn, startWorksProjectTransition } from "../app/(site)/works/project-transition";
 import { getWorksExitDelay } from "../app/(site)/works/exit-timing";
 import { findProjectByPath } from "../app/(site)/works/projects";
 import { motion } from "../styles/animations.mjs";
@@ -65,8 +65,14 @@ export default function Shell({ children }) {
   const pageExitMs = CONTENT_MS + (isWorks ? worksExitDelayMs : 0);
   const routeExitMs = returningToWorks || worksToProject ? 0 :
     isHome && !menuVisible ? PANEL_MS : pageExitMs;
+  const startProjectEntry = (to) => {
+    if (!startWorksProjectTransition(pathname, to)) return false;
+    const transition = getProjectTransition();
+    preloadProjectImage(to).then((image) => transition.upgradeImage(image)).catch(() => {});
+    return true;
+  };
   const historyExit = useHistoryExit(pathname, (to) =>
-    startWorksProjectTransition(pathname, to) ? 0 :
+    startProjectEntry(to) ? 0 :
       isProject && !menuVisible && to === "/works" ? 0 :
       isWorks ? CONTENT_MS + getWorksExitDelay() : routeExitMs,
   );
@@ -161,7 +167,7 @@ export default function Shell({ children }) {
   ]);
 
   const departTo = (href, nextPhase) => {
-    startWorksProjectTransition(pathname, href);
+    startProjectEntry(href);
     router.prefetch(href);
     warmRouteAssets(href);
     setChromeContinuous(hasSharedHeader(pathname, href));

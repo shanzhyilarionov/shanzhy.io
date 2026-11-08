@@ -1,4 +1,5 @@
 import { findProjectByPath } from "./projects.js";
+import { getProjectVideoLayer } from "./project-video-layer.js";
 import { hasSharedHeader } from "../../../components/chrome-transition.js";
 import { easing, motion } from "../../../styles/animations.mjs";
 
@@ -120,30 +121,25 @@ function retainProjectImage(image) {
   };
 }
 
-export function retainProjectVideo(video) {
-  const parent = video.parentElement;
-  const sibling = video.nextSibling;
-  const style = video.getAttribute("style");
-  const controls = video.controls;
-  const playing = !video.paused;
-  let restored = false;
-  video.pause();
-  video.controls = false;
-
-  return () => {
-    if (restored) return;
-    restored = true;
-    parent.insertBefore(video, sibling?.parentNode === parent ? sibling : null);
-    if (style === null) video.removeAttribute("style");
-    else video.setAttribute("style", style);
-    video.controls = controls;
-    if (!parent.isConnected) {
-      video.removeAttribute("src");
-      video.load();
-    } else if (playing) {
-      video.play().catch(() => {});
+export function snapshotProjectVideo(video) {
+  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && video.dataset.ready !== "false") {
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    try {
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas;
+      }
+    } catch {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-  };
+  }
+  const poster = document.createElement("img");
+  poster.src = video.poster;
+  return poster;
 }
 
 function startProjectTransition(page, frame, chrome) {
@@ -163,11 +159,26 @@ function startProjectTransition(page, frame, chrome) {
   const imageBounds = image.getBoundingClientRect();
   const restoreImage = retainProjectImage(image);
   const cropped = frame.dataset.projectCrop === "true";
-  preview.replaceChildren(image);
+  const imageLayer = document.createElement("div");
+  imageLayer.dataset.projectTransitionMedia = "";
+  imageLayer.style.filter = image.style.filter;
+  const fillImage = (element) => Object.assign(element.style, {
+    position: "absolute",
+    inset: "0",
+    width: "100%",
+    height: "100%",
+    maxWidth: "none",
+    maxHeight: "none",
+    objectFit: cropped ? "fill" : "cover",
+    filter: "none",
+  });
+  fillImage(image);
+  imageLayer.append(image);
+  preview.replaceChildren(imageLayer);
   if (cropped) {
-    placeImage(image, imageBounds, bounds);
+    placeImage(imageLayer, imageBounds, bounds);
   } else {
-    Object.assign(image.style, {
+    Object.assign(imageLayer.style, {
       position: "absolute",
       inset: "0",
       width: "100%",
@@ -188,21 +199,35 @@ function startProjectTransition(page, frame, chrome) {
   };
   const fade = departing.animate([{ opacity: 1 }, { opacity: 0 }], fadeTiming);
   const chromeFade = departingChrome?.animate([{ opacity: 1 }, { opacity: 0 }], fadeTiming);
-  const fadeStart = document.timeline.currentTime - (performance.now() - startedAt);
-  fade.startTime = fadeStart;
-  if (chromeFade) chromeFade.startTime = fadeStart;
+  const fadeElapsed = performance.now() - startedAt;
+  fade.currentTime = fadeElapsed;
+  if (chromeFade) chromeFade.currentTime = fadeElapsed;
   fade.onfinish = () => {
     departing.remove();
     departingChrome?.remove();
   };
 
+  let highResolutionImage;
+  let qualityFade;
   const transition = {
     startedAt,
     preview,
+    image: imageLayer,
     bounds,
     cropped,
     disposed: false,
     mediaReady: false,
+    upgradeImage(preparedImage) {
+      if (!preparedImage || transition.disposed || highResolutionImage) return;
+      highResolutionImage = preparedImage;
+      fillImage(preparedImage);
+      imageLayer.append(preparedImage);
+      qualityFade = preparedImage.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: motion.projectHandoff,
+        easing: easing.enter,
+        fill: "both",
+      });
+    },
     markMediaReady() {
       transition.mediaReady = true;
       transition.onMediaReady?.();
@@ -212,6 +237,8 @@ function startProjectTransition(page, frame, chrome) {
       transition.disposed = true;
       fade.cancel();
       chromeFade?.cancel();
+      qualityFade?.cancel();
+      highResolutionImage?.remove();
       departing.remove();
       departingChrome?.remove();
       if (chrome) chrome.style.visibility = "";
@@ -247,29 +274,29 @@ export function startProjectReturn(page, frame, slug) {
   departing.querySelector("[data-project-media]").style.opacity = "0";
   place(departing, page.getBoundingClientRect());
 
-  const preview = document.createElement("div");
+  const videoLayer = getProjectVideoLayer(frame);
+  const video = videoLayer?.video ?? frame.querySelector("video");
+  const retainedVideo = videoLayer && video.readyState >= 2 && video.dataset.ready !== "false"
+    ? videoLayer.retain() : null;
+  const preview = retainedVideo?.preview ?? document.createElement("div");
   preview.setAttribute("aria-hidden", "true");
   preview.dataset.projectReturn = slug;
   preview.inert = true;
   place(preview, bounds);
   preview.style.overflow = "hidden";
-  const video = frame.querySelector("video");
   const sourceImage = frame.querySelector("img");
   const sourceBounds = (video ?? sourceImage).getBoundingClientRect();
   const mediaAspectRatio = video
     ? (video.videoWidth || video.width) / (video.videoHeight || video.height)
     : (sourceImage.naturalWidth || sourceImage.width) / (sourceImage.naturalHeight || sourceImage.height);
   let bitmap;
-  let restoreVideo;
   let restoreImage;
-  if (video) {
-    if (video.readyState >= 2) {
-      bitmap = video;
-      restoreVideo = retainProjectVideo(video);
-    } else {
-      bitmap = document.createElement("img");
-      bitmap.src = video.poster;
-    }
+  const playing = video && !video.paused;
+  if (retainedVideo) {
+    bitmap = video;
+  } else if (video) {
+    bitmap = snapshotProjectVideo(video);
+    video.pause();
   } else {
     bitmap = sourceImage;
     restoreImage = retainProjectImage(sourceImage);
@@ -283,8 +310,10 @@ export function startProjectReturn(page, frame, slug) {
   if (frame.dataset.projectCrop === "true") {
     placeImage(bitmap, coverBounds(sourceBounds, mediaAspectRatio), bounds);
   }
-  preview.append(bitmap);
-  document.body.append(departing, preview);
+  if (!retainedVideo) preview.append(bitmap);
+  departing.style.zIndex = "99";
+  document.body.append(departing);
+  if (!retainedVideo) document.body.append(preview);
   departing.scrollTop = page.scrollTop;
   page.style.visibility = "hidden";
   const exitTimer = window.setTimeout(() => departing.remove(), motion.content - (performance.now() - startedAt));
@@ -293,6 +322,8 @@ export function startProjectReturn(page, frame, slug) {
     startedAt,
     bounds,
     preview,
+    clippingFrame: retainedVideo?.clippingFrame,
+    bitmap,
     disposed: false,
     cropped: frame.dataset.projectCrop === "true",
     mediaAspectRatio,
@@ -302,9 +333,10 @@ export function startProjectReturn(page, frame, slug) {
       window.clearTimeout(exitTimer);
       departing.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
       departing.remove();
-      restoreVideo?.();
+      if (retainedVideo) retainedVideo.release();
+      else if (playing && video.isConnected) video.play().catch(() => {});
       restoreImage?.();
-      preview.remove();
+      if (!retainedVideo) preview.remove();
       page.style.visibility = "";
       if (activeReturn === transition) activeReturn = null;
       transition.onComplete?.();
@@ -353,7 +385,7 @@ export function arriveWorks(transition, page, target) {
     filter: "none",
     willChange: "transform",
   });
-  const clippingFrame = document.createElement("div");
+  const clippingFrame = transition.clippingFrame ?? document.createElement("div");
   Object.assign(clippingFrame.style, {
     position: "absolute",
     top: "0",
@@ -391,8 +423,9 @@ export function arriveWorks(transition, page, target) {
     imageFrameBounds,
     timing,
   );
-  clippingFrame.append(bitmap, thumbnail);
-  preview.append(clippingFrame);
+  if (bitmap.parentElement === clippingFrame) clippingFrame.append(thumbnail);
+  else clippingFrame.append(bitmap, thumbnail);
+  if (clippingFrame.parentElement !== preview) preview.append(clippingFrame);
   const poster = thumbnail.animate([{ opacity: 0 }, { opacity: 1 }], timing);
   const fades = Array.from(page.querySelectorAll("[data-works-heading], [data-project-preview]"))
     .filter((element) => !element.contains(target))
@@ -404,8 +437,7 @@ export function arriveWorks(transition, page, target) {
     }));
   const animations = [movement, clip, imageMovement, thumbnailMovement, poster, ...fades];
   const elapsed = Math.min(performance.now() - startedAt, timing.delay);
-  const startTime = document.timeline.currentTime - elapsed;
-  animations.forEach((animation) => { animation.startTime = startTime; });
+  animations.forEach((animation) => { animation.currentTime = elapsed; });
   movement.onfinish = () => {
     target.style.visibility = visibility;
     transition.dispose();
@@ -414,10 +446,12 @@ export function arriveWorks(transition, page, target) {
   return () => {
     releaseArrival(transition, target, visibility, animations);
     thumbnail.remove();
-    clippingFrame.remove();
-    if (!transition.disposed) {
-      preview.append(bitmap);
-      placeImage(bitmap, imageFrom, bounds);
+    if (!transition.clippingFrame) {
+      clippingFrame.remove();
+      if (!transition.disposed) {
+        preview.append(bitmap);
+        placeImage(bitmap, imageFrom, bounds);
+      }
     }
   };
 }
@@ -439,7 +473,7 @@ export function arriveProject(transition, target) {
     fill: "both",
   };
   const movement = preview.animate([geometry(bounds), geometry(destination)], timing);
-  const image = preview.querySelector("img");
+  const image = transition.image;
   const color = image.animate([
     { filter: image.style.filter },
     { filter: "grayscale(0)" },
