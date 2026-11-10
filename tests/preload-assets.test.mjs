@@ -104,7 +104,7 @@ async function setup(t, { connection = {}, hidden = false, idle = true, decode =
   return { ...assets, images, videos, observers, callbacks, listeners, routes, downloads, advance, router: { prefetch: (path) => routes.push(path) } };
 }
 
-test("home and text pages prepare without downloading project images or video", async (t) => {
+test("home and text route image preparation does not download project media", async (t) => {
   const assets = await setup(t);
   for (const route of ["/", "/about", "/contact"]) await assets.preloadRouteImages(route);
   assert.equal(assets.images.length, 0);
@@ -270,6 +270,31 @@ test("Genesis intent preloads one reusable native player without fetching a comp
   assert.equal(first.playsInline, true);
   assert.equal(first.load.mock.callCount(), 1);
   assert.equal(assets.downloads.length, 0);
+});
+
+test("home entry starts native buffering immediately without waiting for video readiness", async (t) => {
+  const assets = await setup(t);
+  const video = assets.preloadHomeVideo();
+  assert.equal(video.readyState, 0);
+  assert.equal(video.src, assets.GENESIS_VIDEO);
+  assert.equal(video.preload, "auto");
+  assert.equal(assets.videos.length, 1);
+  assert.equal(assets.callbacks.size, 0);
+  assert.equal(assets.downloads.length, 0);
+  await assets.warmRouteAssets("/works/genesis");
+  assert.equal(assets.preloadGenesisVideo(), video);
+  assert.equal(video.load.mock.callCount(), 1);
+});
+
+test("home entry avoids speculative video downloads on metered or slow connections", async (t) => {
+  const assets = await setup(t);
+  for (const connection of [{ saveData: true }, { effectiveType: "slow-2g" }, { effectiveType: "2g" }, { effectiveType: "3g" }]) {
+    navigator.connection = connection;
+    assert.equal(assets.preloadHomeVideo(), undefined);
+  }
+  assert.equal(assets.videos.length, 0);
+  assert.equal(assets.preloadGenesisVideo().src, assets.GENESIS_VIDEO);
+  assert.equal(assets.videos.length, 1);
 });
 
 test("failed or released media can restart on the same native player", async (t) => {

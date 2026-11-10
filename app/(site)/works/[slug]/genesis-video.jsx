@@ -2,15 +2,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { preloadGenesisVideo, preloadRouteImages, waitForVideoBuffer } from "../../../../components/preload-assets";
-import { useEntryLoading } from "../../../../components/entry-loading";
 import { useProjectArrival } from "./project-detail";
 import { createProjectVideoLayer } from "../project-video-layer";
-import { motion } from "../../../../styles/animations.mjs";
 import styles from "./project.module.css";
 
 export default function GenesisVideo({ project }) {
   const arrival = useProjectArrival();
-  const { pending: entryPending } = useEntryLoading();
   const videoHostRef = useRef(null);
   const videoRef = useRef(null);
   const videoLayerRef = useRef(null);
@@ -107,19 +104,16 @@ export default function GenesisVideo({ project }) {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || entryPending || !bufferSettled) return;
+    if (!video || !bufferSettled) return;
     let disposed = false;
-    const timer = window.setTimeout(() => {
-      video.play().catch((error) => {
-        if (!disposed && !video.error && error.name !== "AbortError") setPlayback("blocked");
-      });
-    }, arrival ? Math.max(0, motion.projectMedia + motion.projectEntryLead - (performance.now() - arrival.startedAt)) : 0);
+    video.play().catch((error) => {
+      if (!disposed && !video.error && error.name !== "AbortError") setPlayback("blocked");
+    });
     return () => {
       disposed = true;
-      window.clearTimeout(timer);
       if (!videoLayerRef.current?.retained) video.pause();
     };
-  }, [arrival, bufferSettled, entryPending]);
+  }, [bufferSettled]);
 
   useEffect(() => {
     const video = videoRef.current;

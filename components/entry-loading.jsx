@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { preloadGenesisVideo, preloadRouteImages, preloadSiteAssets, waitForVideoBuffer } from "./preload-assets";
+import { preloadGenesisVideo, preloadHomeVideo, preloadRouteImages, preloadSiteAssets, waitForVideoBuffer } from "./preload-assets";
 import { motion } from "../styles/animations.mjs";
 import styles from "./entry-loading.module.css";
 
@@ -56,6 +56,10 @@ export default function EntryLoading({ children }) {
   }, [entryPath, ready]);
 
   useEffect(() => {
+    if (entryPath === "/") {
+      preloadHomeVideo();
+      return;
+    }
     if (entryPath !== "/works/genesis") return;
     const controller = new AbortController();
     waitForVideoBuffer(preloadGenesisVideo(), { signal: controller.signal }).then(() => {

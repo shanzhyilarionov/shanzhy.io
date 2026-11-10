@@ -84,6 +84,12 @@ export function preloadGenesisVideo() {
   return genesisVideo;
 }
 
+export function preloadHomeVideo() {
+  const connection = navigator.connection;
+  if (connection?.saveData || /(^|-)[23]g$/.test(connection?.effectiveType || "")) return;
+  return preloadGenesisVideo();
+}
+
 export function waitForVideoBuffer(video, {
   seconds = motion.videoBuffer / 1000,
   timeout = motion.videoBufferTimeout,
