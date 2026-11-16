@@ -11,6 +11,7 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { preloadGenesisVideo, preloadHomeVideo, preloadRouteImages, preloadSiteAssets, waitForVideoBuffer } from "./preload-assets";
+import { waitForEntryResource } from "./entry-readiness";
 import { motion } from "../styles/animations.mjs";
 import styles from "./entry-loading.module.css";
 
@@ -48,18 +49,14 @@ export default function EntryLoading({ children }) {
   const context = useMemo(() => ({ pending, ready }), [pending, ready]);
 
   useEffect(() => {
-    let disposed = false;
-    preloadRouteImages(entryPath).then(() => { if (!disposed) ready("images"); });
-    return () => {
-      disposed = true;
-    };
+    const controller = new AbortController();
+    waitForEntryResource(preloadRouteImages(entryPath), { signal: controller.signal }).then(() => {
+      if (!controller.signal.aborted) ready("images");
+    });
+    return () => controller.abort();
   }, [entryPath, ready]);
 
   useEffect(() => {
-    if (entryPath === "/") {
-      preloadHomeVideo();
-      return;
-    }
     if (entryPath !== "/works/genesis") return;
     const controller = new AbortController();
     waitForVideoBuffer(preloadGenesisVideo(), { signal: controller.signal }).then(() => {
@@ -69,19 +66,24 @@ export default function EntryLoading({ children }) {
   }, [entryPath, ready]);
 
   useEffect(() => {
+    if (pending || pathname !== "/") return;
+    return preloadHomeVideo();
+  }, [pending, pathname]);
+
+  useEffect(() => {
     if (pending) return;
     return preloadSiteAssets(router, pathname);
   }, [pending, pathname, router]);
 
   useEffect(() => {
-    let disposed = false;
+    const controller = new AbortController();
     let observer;
     let frame;
     const settle = (task) => {
-      if (!disposed) ready(task);
+      if (!controller.signal.aborted) ready(task);
     };
 
-    document.fonts.ready.then(() => settle("fonts"), () => settle("fonts"));
+    waitForEntryResource(document.fonts.ready, { signal: controller.signal }).then(() => settle("fonts"));
 
     const preparePage = () => {
       const page = stageRef.current?.querySelector("main");
@@ -96,7 +98,7 @@ export default function EntryLoading({ children }) {
     preparePage();
 
     return () => {
-      disposed = true;
+      controller.abort();
       observer.disconnect();
       cancelAnimationFrame(frame);
     };

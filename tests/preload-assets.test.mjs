@@ -272,9 +272,13 @@ test("Genesis intent preloads one reusable native player without fetching a comp
   assert.equal(assets.downloads.length, 0);
 });
 
-test("home entry starts native buffering immediately without waiting for video readiness", async (t) => {
+test("home video warming waits for idle and reuses the native player on later intent", async (t) => {
   const assets = await setup(t);
-  const video = assets.preloadHomeVideo();
+  const dispose = assets.preloadHomeVideo();
+  assert.equal(assets.videos.length, 0);
+  assert.equal(assets.callbacks.size, 1);
+  await assets.advance();
+  const video = assets.videos[0];
   assert.equal(video.readyState, 0);
   assert.equal(video.src, assets.GENESIS_VIDEO);
   assert.equal(video.preload, "auto");
@@ -284,6 +288,40 @@ test("home entry starts native buffering immediately without waiting for video r
   await assets.warmRouteAssets("/works/genesis");
   assert.equal(assets.preloadGenesisVideo(), video);
   assert.equal(video.load.mock.callCount(), 1);
+  assert.equal(assets.listeners.size, 0);
+  dispose();
+});
+
+test("home video warming defers hidden tabs and cancels pending downloads", async (t) => {
+  const assets = await setup(t, { hidden: true });
+  const dispose = assets.preloadHomeVideo();
+  assert.equal(assets.callbacks.size, 0);
+  document.hidden = false;
+  assets.listeners.get("visibilitychange")();
+  assert.equal(assets.callbacks.size, 1);
+  document.hidden = true;
+  await assets.advance();
+  assert.equal(assets.videos.length, 0);
+  document.hidden = false;
+  assets.listeners.get("visibilitychange")();
+  dispose();
+  assert.equal(assets.callbacks.size, 0);
+  assert.equal(assets.listeners.size, 0);
+  assert.equal(assets.videos.length, 0);
+});
+
+test("home video warming uses a cancellable timer without idle callback support", async (t) => {
+  const assets = await setup(t, { idle: false });
+  const dispose = assets.preloadHomeVideo();
+  assert.equal(assets.videos.length, 0);
+  assert.equal(assets.callbacks.size, 1);
+  dispose();
+  assert.equal(assets.callbacks.size, 0);
+  assert.equal(assets.listeners.size, 0);
+  assets.preloadHomeVideo();
+  await assets.advance();
+  assert.equal(assets.videos.length, 1);
+  assert.equal(assets.listeners.size, 0);
 });
 
 test("home entry avoids speculative video downloads on metered or slow connections", async (t) => {

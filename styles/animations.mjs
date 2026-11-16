@@ -18,6 +18,7 @@ export const motion = Object.freeze({
   loadingCompleteHold: 200,
   loadingCollapse: 500,
   loadingTimeoutBuffer: 100,
+  loadingResourceTimeout: 3500,
   resizeSettle: 100,
   feedbackHold: 2000,
   worksPreviewIdle: 3000,

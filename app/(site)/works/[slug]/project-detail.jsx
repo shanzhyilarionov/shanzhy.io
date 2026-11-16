@@ -149,6 +149,7 @@ export default function ProjectDetail({ project, children }) {
             <div className={styles.projectInfo}>
               <Reveal
                 className={styles.projectBody}
+                reverse={!arrival}
                 leadingActionsClassName={styles.backAction}
                 leadingActions={stacked === false ? [
                   <RollingText

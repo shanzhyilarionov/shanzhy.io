@@ -23,6 +23,7 @@ export default function Reveal({
   actions = [],
   actionsClassName,
   className,
+  reverse = false,
   ...props
 }) {
   const contentRef = useRef(null);
@@ -34,6 +35,13 @@ export default function Reveal({
   const textLineCount = lines.reduce((count, block) => count + block.length, 0);
   const lineCount = leadingActions.length + textLineCount + actions.length;
   let lineIndex = leadingActions.length;
+  const revealProps = (index) => {
+    const revealIndex = reverse && !exiting ? lineCount - 1 - index : index;
+    return {
+      style: timing(revealIndex, lineCount),
+      "data-reveal-last": revealIndex === lineCount - 1,
+    };
+  };
 
   if (wasExiting !== exiting) {
     setWasExiting(exiting);
@@ -107,11 +115,10 @@ export default function Reveal({
         {!entered &&
           lines[blockIndex]?.map((line, index) => (
             <span
+              key={index}
               className={`${styles.line} ${styles.moving}`}
               aria-hidden="true"
-              style={timing(lineIndex++, lineCount)}
-              data-reveal-last={lineIndex === lineCount}
-              key={index}
+              {...revealProps(lineIndex++)}
             >
               <span className={styles.hidden}>{text.slice(0, line.start)}</span>
               {text.slice(line.start, line.end)}
@@ -141,10 +148,9 @@ export default function Reveal({
         <div className={leadingActionsClassName}>
           {leadingActions.map((action, index) => (
             <div
-              className={styles.moving}
-              style={timing(index, lineCount)}
-              data-reveal-last={index === lineCount - 1}
               key={action.key ?? index}
+              className={styles.moving}
+              {...revealProps(index)}
             >
               {action}
             </div>
@@ -156,10 +162,9 @@ export default function Reveal({
         <div className={actionsClassName}>
           {actions.map((action, index) => (
             <div
-              className={styles.moving}
-              style={timing(leadingActions.length + textLineCount + index, lineCount)}
-              data-reveal-last={index === actions.length - 1}
               key={action.key ?? index}
+              className={styles.moving}
+              {...revealProps(leadingActions.length + textLineCount + index)}
             >
               {action}
             </div>

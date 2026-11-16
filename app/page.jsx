@@ -1,11 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import Tesseract from "../components/tesseract";
 import styles from "./page.module.css";
-
-const Tesseract = dynamic(() => import("../components/tesseract"), {
-  ssr: false,
-});
 
 const website = {
   "@context": "https://schema.org",

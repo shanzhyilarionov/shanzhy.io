@@ -87,7 +87,35 @@ export function preloadGenesisVideo() {
 export function preloadHomeVideo() {
   const connection = navigator.connection;
   if (connection?.saveData || /(^|-)[23]g$/.test(connection?.effectiveType || "")) return;
-  return preloadGenesisVideo();
+
+  let disposed = false;
+  let idle;
+  let timer;
+
+  const prepare = () => {
+    idle = timer = undefined;
+    if (disposed || document.hidden) return;
+    preloadGenesisVideo();
+    document.removeEventListener("visibilitychange", schedule);
+  };
+  const schedule = () => {
+    if (disposed || document.hidden || idle !== undefined || timer !== undefined) return;
+    if (window.requestIdleCallback) {
+      idle = window.requestIdleCallback(prepare, { timeout: motion.preloadIdleTimeout });
+    } else {
+      timer = window.setTimeout(prepare, motion.preloadInterval);
+    }
+  };
+
+  document.addEventListener("visibilitychange", schedule);
+  schedule();
+
+  return () => {
+    disposed = true;
+    if (idle !== undefined) window.cancelIdleCallback(idle);
+    window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", schedule);
+  };
 }
 
 export function waitForVideoBuffer(video, {
